@@ -1,0 +1,322 @@
+#include <iostream>
+#include <string>
+#include <thread>
+#include <vector>
+
+class Scene;
+class Animal;
+
+class Actor
+{
+    Scene* scene;
+
+public:
+    virtual ~Actor() = default;
+    Scene* GetScene() const { return scene; }
+
+    Actor(Scene* scene)
+    {
+        this->scene = scene;
+    }
+
+    virtual void Tick() = 0;
+    virtual void Print() = 0;
+};
+
+class Scene
+{
+    std::vector<Actor*> actors;
+
+public:
+    void AddActor(Actor* actor)
+    {
+        actors.push_back(actor);
+    }
+
+    void RemoveActor(Actor* actor)
+    {
+        actors.erase(
+            std::remove(actors.begin(), actors.end(), actor),
+            actors.end()
+        );
+    }
+
+    const std::vector<Actor*>& GetActors() const { return actors; }
+
+    void Tick()
+    {
+        std::vector<Actor*> current = actors;
+        for (Actor* actor : current)
+        {
+            actor->Tick();
+        }
+        Cleanup();
+    }
+
+    void Print();
+    void Cleanup();
+};
+
+class Field : public Actor
+{
+    int grass;
+    int max_grass;
+    int grow_speed;
+
+public:
+    int GetGrass() const { return grass; }
+
+    int GatherGrass(const int value)
+    {
+        grass -= value;
+
+        if (grass >= 0) return value;
+
+        const int result = value + grass;
+
+        grass = 0;
+
+        return result;
+    }
+
+    Field(Scene* scene, const int grass, const int max_grass, const int grow_speed) : Actor(scene)
+    {
+        this->grass = std::min(grass, max_grass);
+        this->max_grass = max_grass;
+        this->grow_speed = grow_speed;
+    }
+
+    void Tick() override
+    {
+        grass = std::min(max_grass, grass + grow_speed);
+    }
+
+    void Print() override
+    {
+        std::cout << grass << '/' << max_grass << std::endl;
+    }
+};
+
+class Animal : public Actor
+{
+protected:
+    int hunger;
+    int max_hunger;
+    bool isAlive = true;
+
+public:
+    bool IsAlive() const { return isAlive; }
+
+    Animal(Scene* scene, const int hunger, const int max_hunger) : Actor(scene)
+    {
+        this->hunger = hunger;
+        this->max_hunger = max_hunger;
+    }
+
+    void Tick() override
+    {
+        --hunger;
+
+        if (hunger <= 0)
+        {
+            isAlive = false;
+        }
+    }
+
+    void Print() override
+    {
+        std::cout << hunger << '/' << max_hunger << std::endl;
+    }
+
+    void Eat(int value)
+    {
+        hunger = std::min(max_hunger, hunger + value);
+    }
+    void Kill()
+    {
+        isAlive = false;
+    }
+};
+
+class Rabbit : public Animal
+{
+public:
+    Rabbit(Scene* scene, const int hunger, const int max_hunger) : Animal(scene, hunger, max_hunger) {}
+
+    void Tick() override
+    {
+        Animal::Tick();
+        if (!IsAlive())
+			return;
+        int need_hunger = max_hunger - hunger;
+        for (Actor* actor : GetScene()->GetActors())
+        {
+            Field* field = dynamic_cast<Field*>(actor);
+            if (field == nullptr) continue;
+            int gathered = field->GatherGrass(need_hunger);
+            Eat(gathered);
+            need_hunger -= gathered;
+            if (need_hunger <= 0) break;
+        }
+        if (hunger > max_hunger * 0.6f)
+        {
+            hunger -= 2;
+            GetScene()->AddActor(new Rabbit(GetScene(), max_hunger / 2, max_hunger));
+        }
+	}
+
+};
+
+class Fox : public Animal
+{
+public:
+    Fox(Scene* scene, const int hunger, const int max_hunger) : Animal(scene, hunger, max_hunger) {}
+    void Tick() override
+    {
+        Animal::Tick();
+        if (!IsAlive())
+            return;
+        for (Actor* actor : GetScene()->GetActors())
+        {
+            Rabbit* rabbit =
+                dynamic_cast<Rabbit*>(actor);
+            if (rabbit == nullptr)
+                continue;
+            if (!rabbit->IsAlive())
+                continue;
+            if (std::rand() % 100 < 40)
+            {
+                rabbit->Kill();
+                Eat(max_hunger / 2);
+            }
+            break;
+        }
+        if (hunger >= max_hunger)
+        {
+            hunger -= 3;
+            GetScene()->AddActor(
+                new Fox(
+                    GetScene(),
+                    max_hunger / 2,
+                    max_hunger
+                )
+            );
+        }
+    }
+};
+
+void Scene::Print()
+{
+    int cout_grass = 0;
+    int cout_rabbits = 0;
+    int count_foxes = 0;
+
+    for (Actor* actor : actors)
+    {
+        if (Field* field = dynamic_cast<Field*>(actor))
+        {
+            cout_grass += field->GetGrass();
+        }
+        else if (Rabbit* rabbit = dynamic_cast<Rabbit*>(actor))
+        {
+            if (rabbit->IsAlive())
+            {
+                cout_rabbits++;
+            }
+        }
+        else if (Fox* fox = dynamic_cast<Fox*>(actor))
+        {
+            if (fox->IsAlive())
+            {
+                count_foxes++;
+            }
+        }
+    }
+    std::cout << "Grass: " << cout_grass << '\n' << "Rabbits: " << cout_rabbits << '\n' << "Foxes: " << count_foxes << '\n';
+}
+
+void Scene::Cleanup()
+{
+    actors.erase(std::remove_if(actors.begin(), actors.end(),
+        [](Actor* actor)
+        {
+            Animal* animal = dynamic_cast<Animal*>(actor);
+            if (animal && !animal->IsAlive())
+            {
+                delete actor;
+                return true;
+            }
+            return false;
+        }
+    ), actors.end());
+}
+
+
+int main()
+{
+    std::srand(static_cast<unsigned>(time(nullptr)));
+    Scene* scene = new Scene();
+
+    // ===== Fields =====
+    std::vector<Field*> fields;
+    fields.reserve(5);
+    for (size_t i = 0; i < 5; i++)
+    {
+        fields.push_back(new Field(scene, std::rand() % 20 + 1, std::rand() % 20 + 20, std::rand() % 3 + 1));
+    }
+
+    // ===== Rabbits =====
+    std::vector<Rabbit*> rabbits;
+    rabbits.reserve(15);
+    for (size_t i = 0; i < 15; i++)
+    {
+        const int max_hunger =
+            std::rand() % 10 + 5;
+
+        rabbits.push_back(new Rabbit(scene, max_hunger, max_hunger));
+    }
+
+    // ===== Foxes =====
+    std::vector<Fox*> foxes;
+    foxes.reserve(3);
+
+    for (size_t i = 0; i < 3; i++)
+    {
+        const int max_hunger =
+            std::rand() % 10 + 10;
+
+        foxes.push_back(new Fox(scene, max_hunger, max_hunger));
+    }
+
+    // ===== Add actors to scene =====
+    for (Actor* actor : fields)
+    {
+        scene->AddActor(actor);
+    }
+    for (Actor* actor : rabbits)
+    {
+        scene->AddActor(actor);
+    }
+    for (Actor* actor : foxes)
+    {
+        scene->AddActor(actor);
+    }
+
+    // ===== Simulation =====
+    for (int tick = 0; tick < 200; tick++)
+    {
+        scene->Tick();
+        system("cls");
+        std::cout
+            << "Tick: "
+            << tick
+            << "\n\n";
+
+        scene->Print();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    }
+
+    // ===== Cleanup =====
+    delete scene;
+    return 0;
+}
